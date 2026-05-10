@@ -1,0 +1,78 @@
+version: '3.8'
+
+services:
+
+  # MongoDB for Patient Service — has its own database
+  mongo-patient:
+    image: mongo:6.0
+    container_name: mongo-patient
+    restart: unless-stopped
+    volumes:
+      - patient_data:/data/db
+    networks:
+      - hcs-net
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # MongoDB for Appointment Service — separate database
+  mongo-appointment:
+    image: mongo:6.0
+    container_name: mongo-appointment
+    restart: unless-stopped
+    volumes:
+      - appointment_data:/data/db
+    networks:
+      - hcs-net
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # Patient Service
+  patient-service:
+    build: ./patient-service
+    container_name: patient-service
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      PORT: 3001
+      MONGO_URI: mongodb://mongo-patient:27017/patient_db
+    depends_on:
+      mongo-patient:
+        condition: service_healthy
+    networks:
+      - hcs-net
+
+  # Appointment Service — calls Patient Service on every booking
+  appointment-service:
+    build: ./appointment-service
+    container_name: appointment-service
+    restart: unless-stopped
+    ports:
+      - "3002:3002"
+    environment:
+      PORT: 3002
+      MONGO_URI: mongodb://mongo-appointment:27017/appointment_db
+      PATIENT_SERVICE_URL: http://patient-service:3001
+    depends_on:
+      mongo-appointment:
+        condition: service_healthy
+      patient-service:
+        condition: service_started
+    networks:
+      - hcs-net
+
+volumes:
+  patient_data:
+  appointment_data:
+
+networks:
+  hcs-net:
+    driver: bridge
